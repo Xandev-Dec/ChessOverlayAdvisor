@@ -369,12 +369,21 @@ public final class Tracker {
                 int rank = probe.cellToSquare(cell) >> 3;
                 int bestT = 0;
                 double bs = 0;
+                double second = 0;
                 for (int t = 1; t <= 6; t++) {
                     if (t == 1 && (rank == 0 || rank == 7)) continue;
-                    if (sc[t] > bs) { bs = sc[t]; bestT = t; }
+                    if (sc[t] > bs) {
+                        second = bs;
+                        bs = sc[t];
+                        bestT = t;
+                    } else if (sc[t] > second) {
+                        second = sc[t];
+                    }
                 }
                 kingScore[cell] = sc[6];
-                if (bestT != 0 && bs >= 0.72) type[cell] = bestT;
+                // Jangan mengganti jenis bidak berdasarkan kemiripan yang seri/hampir seri.
+                // Salah klasifikasi di sini bisa membuat pion tiba-tiba menjadi gajah/kuda.
+                if (bestT != 0 && bs >= 0.78 && (bs - second) >= 0.08) type[cell] = bestT;
             }
             for (int color = -1; color <= 1; color += 2) {
                 int kings = 0, best = -1;
