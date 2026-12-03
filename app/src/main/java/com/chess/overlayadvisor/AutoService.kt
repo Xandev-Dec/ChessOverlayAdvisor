@@ -210,7 +210,7 @@ class AutoService : Service() {
             }
         }
         val st = TextView(this).apply {
-            text = "● Mencari papan catur…"
+            text = "↔ ● Mencari papan catur…"
             textSize = 12f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -242,6 +242,20 @@ class AutoService : Service() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(28)
         }
+        st.setOnTouchListener(object : View.OnTouchListener {
+            var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
+            override fun onTouch(v: View, e: android.view.MotionEvent): Boolean {
+                when (e.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { sx = bp.x; sy = bp.y; tx = e.rawX; ty = e.rawY }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        bp.x = sx + (e.rawX - tx).toInt()
+                        bp.y = sy + (e.rawY - ty).toInt()
+                        try { wm.updateViewLayout(box, bp) } catch (_: Exception) { }
+                    }
+                }
+                return true
+            }
+        })
         wm.addView(box, bp)
     }
 
@@ -404,9 +418,9 @@ class AutoService : Service() {
         val px: Pix = if (arrowSq[0] >= 0)
             ArrowOverlay(raw, g, tracker.flipped, arrowSq[0], arrowSq[1]) else raw
         val obs = BoardScanner.read(px, g, null)
-        tracker.update(obs)
+        val result = tracker.update(obs)
         val game = tracker.game
-        if (game != null) {
+        if (game != null && !tracker.approximate) {
             SharedState.sourceFen = game.current().toFen()
             SharedState.sourceFlipped = tracker.flipped
             SharedState.sourceStamp = System.currentTimeMillis()
@@ -414,6 +428,20 @@ class AutoService : Service() {
         }
         if (game == null) {
             status("● Papan ditemukan. Menunggu posisi awal / langkah…")
+            return
+        }
+        if (result == Tracker.LOST) {
+            analyzedFen = ""
+            arrowSq = intArrayOf(-1, -1)
+            showArrow(null)
+            status("● Posisi hilang, menyinkron ulang…")
+            return
+        }
+        if (tracker.approximate) {
+            analyzedFen = ""
+            arrowSq = intArrayOf(-1, -1)
+            showArrow(null)
+            status("⚠ Partai di tengah: jenis bidak belum pasti. Mulai dari posisi awal agar panah akurat")
             return
         }
         val pos = game.current()
@@ -443,6 +471,17 @@ class AutoService : Service() {
                 return@execute
             }
             val mv = best.move
+            // Pengaman: langkah harus legal di posisi itu dan sesuai dengan yang tampak di layar.
+            val legalNow = Position.fromFen(fen).legal().contains(mv)
+            val sFrom = obs.state[tracker.squareToCell(Move.from(mv))]
+            val sTo = obs.state[tracker.squareToCell(Move.to(mv))]
+            if (!legalNow || sFrom == 0 || sFrom == 2 || sTo == sFrom) {
+                analyzedFen = ""
+                arrowSq = intArrayOf(-1, -1)
+                showArrow(null)
+                status("● Pembacaan tidak cocok, memeriksa ulang…")
+                return@execute
+            }
             arrowSq = intArrayOf(Move.from(mv), Move.to(mv))
             showArrow(ArrowOverlay.shape(gridNow, flipped, Move.from(mv), Move.to(mv)))
             status("➜ " + Move.uci(mv) + "  " + Engine.scoreText(best.score, 1) + "  (" + engineName + ")")

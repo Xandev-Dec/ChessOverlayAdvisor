@@ -16,6 +16,8 @@ public final class Tracker {
     public boolean flipped;
     /** true bila giliran jalan hanya ditebak (partai dibaca di tengah permainan). */
     public boolean sideUncertain;
+    /** true bila posisi ditebak dari bentuk bidak (partai dibuka di tengah): jenis bidak belum pasti. */
+    public boolean approximate;
     public final PieceClassifier classifier = new PieceClassifier();
 
     private BoardScanner.Observation prev;
@@ -24,6 +26,7 @@ public final class Tracker {
 
     public void reset() {
         game = null;
+        approximate = false;
         prev = null;
         unmatched = 0;
         calmCount = 0;
@@ -161,6 +164,8 @@ public final class Tracker {
                 best = mm; bestSeq = new ArrayList<>(); bestSeq.add(m); bestPattern = pat; ambiguous = false;
             } else if (mm == best && !pat.equals(bestPattern)) {
                 ambiguous = true;
+            } else if (mm == best && bestSeq != null && bestSeq.size() == 1 && preferQueen(bestSeq.get(0), m)) {
+                bestSeq.set(0, m);
             }
         }
         if (bestSeq != null) return ambiguous ? null : bestSeq;
@@ -183,6 +188,12 @@ public final class Tracker {
             }
         }
         return (bestSeq != null && !ambiguous) ? bestSeq : null;
+    }
+
+    /** Promosi yang tampak sama di layar: utamakan ratu (paling umum). */
+    private static boolean preferQueen(int cur, int cand) {
+        return Move.from(cur) == Move.from(cand) && Move.to(cur) == Move.to(cand)
+                && Move.promo(cand) == Position.Q && Move.promo(cur) != Position.Q;
     }
 
     // ------------------------------------------------------------- posisi awal
@@ -212,6 +223,7 @@ public final class Tracker {
         game = new Game();
         flipped = !whiteBottom;
         sideUncertain = false;
+        approximate = false;
         unmatched = 0;
         learnFrom(o, game.current());
         return STARTED;
@@ -338,6 +350,7 @@ public final class Tracker {
         game = new Game(pos.toFen());
         flipped = !whiteBottom;
         sideUncertain = true;
+        approximate = true;
         learnFrom(o, game.current());
         return SYNCED;
     }

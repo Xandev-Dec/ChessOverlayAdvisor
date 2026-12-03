@@ -194,6 +194,23 @@ class OverlayService : Service() {
             y = 180
         }
         windowManager.addView(root, panelParams)
+
+        // Geser panel dengan menyeret judul (gravity END: arah x dibalik).
+        header.text = "♟ CHESS OVERLAY ↔"
+        header.setOnTouchListener(object : View.OnTouchListener {
+            var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> { sx = panelParams.x; sy = panelParams.y; tx = e.rawX; ty = e.rawY }
+                    MotionEvent.ACTION_MOVE -> {
+                        panelParams.x = sx - (e.rawX - tx).toInt()
+                        panelParams.y = sy + (e.rawY - ty).toInt()
+                        try { windowManager.updateViewLayout(root, panelParams) } catch (_: Exception) { }
+                    }
+                }
+                return true
+            }
+        })
     }
 
     /** Papan latihan manual 8x8 (jendela terpisah, bisa digeser dan ditutup). */
