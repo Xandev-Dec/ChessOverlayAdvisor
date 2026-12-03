@@ -573,7 +573,7 @@ class AutoService : Service() {
         // Analisis mengikuti sisi yang tercantum sebagai giliran pada FEN, bukan
         // hanya sisi yang berada di bawah layar. Dengan begitu pengguna dapat
         // berlatih memakai putih maupun hitam, termasuk saat papan tidak dibalik.
-        val sideLabel = if (pos.side == Position.WHITE) "putih" else "hitam"
+        val sideLabel = if (pos.side > 0) "putih" else "hitam"
         status("● Menghitung langkah terbaik untuk $sideLabel…")
         val myGen = gen
         val flipped = tracker.flipped
