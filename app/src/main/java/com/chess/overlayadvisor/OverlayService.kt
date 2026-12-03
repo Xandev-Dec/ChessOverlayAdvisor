@@ -298,9 +298,8 @@ class OverlayService : Service() {
             gravity = Gravity.CENTER
             text = "Sinkron: menunggu AUTO"
         }
-        board.onUserMove = {
-            follow = false   // pengguna menjelajah sendiri: berhenti mengikuti layar
-        }
+        // Mode cermin: gerakan pada papan analisis tidak mematikan sinkronisasi.
+        // Posisi layar tetap menjadi sumber utama dan akan diperbarui otomatis.
         var loadedGuessId = -1
         val actions3 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
