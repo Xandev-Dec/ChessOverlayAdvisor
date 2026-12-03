@@ -125,6 +125,7 @@ public final class Tracker {
     // -------------------------------------------------------------- pembaruan
 
     public int update(BoardScanner.Observation o) {
+        if (!o.plausible) { prev = null; return WAIT; }
         boolean stable = prev != null && sameObservation(prev, o);
         prev = o;
         if (!stable) return WAIT;
@@ -309,7 +310,10 @@ public final class Tracker {
             total++;
             if (cell / 8 >= 4) { if (s > 0) light++; else dark++; }
         }
-        if (total < 2) return LOST;
+        if (total < 2 || total > 32) return LOST;
+        int nl = 0, nd = 0;
+        for (int cell = 0; cell < 64; cell++) { if (o.state[cell] == 1) nl++; else if (o.state[cell] == -1) nd++; }
+        if (nl < 1 || nd < 1 || nl > 16 || nd > 16) return LOST;
         boolean whiteBottom = light >= dark;
         Tracker probe = new Tracker();
         probe.flipped = !whiteBottom;

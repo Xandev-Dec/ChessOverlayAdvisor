@@ -418,6 +418,18 @@ class AutoService : Service() {
         val px: Pix = if (arrowSq[0] >= 0)
             ArrowOverlay(raw, g, tracker.flipped, arrowSq[0], arrowSq[1]) else raw
         val obs = BoardScanner.read(px, g, null)
+        if (!obs.plausible || g.size < 0.4f * raw.width()) {
+            // bukan papan catur (mis. layar beranda atau foto)
+            grid = null
+            tracker.reset()
+            analyzedFen = ""
+            arrowSq = intArrayOf(-1, -1)
+            SharedState.sourceFen = null
+            SharedState.guessFen = null
+            showArrow(null)
+            status("● Mencari papan catur…")
+            return
+        }
         val result = tracker.update(obs)
         val af = SharedState.applyFen
         if (af != null) {

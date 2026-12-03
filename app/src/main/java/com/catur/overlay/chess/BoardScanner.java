@@ -32,6 +32,8 @@ public final class BoardScanner {
         public final int[] state = new int[64];
         public final boolean[] mask = new boolean[64 * MASK * MASK];
         public final int[] lum = new int[64];
+        /** false bila 64 kotak tidak berpola dua warna papan catur (mis. layar beranda, foto). */
+        public boolean plausible = true;
     }
 
     private static final class ArrayPix implements Pix {
@@ -249,6 +251,8 @@ public final class BoardScanner {
         boolean[] occ = new boolean[64];
         int[] rr = new int[8], gg = new int[8], bb = new int[8];
         int[] lums = new int[100];
+        int[] bgc = new int[64];
+        boolean[] hasBg = new boolean[64];
         int W = p.width() - 1, H = p.height() - 1;
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
@@ -264,6 +268,8 @@ public final class BoardScanner {
                 }
                 if (nr < 4) { o.state[cell] = 2; continue; }
                 int bg = (median(rr, nr) << 16) | (median(gg, nr) << 8) | median(bb, nr);
+                bgc[cell] = bg;
+                hasBg[cell] = true;
                 int fg = 0, nl = 0, valid = 0;
                 // area tengah, menghindari sudut tempat koordinat (huruf/angka) biasa ditulis
                 for (int j = 0; j < 10; j++) {
@@ -290,6 +296,34 @@ public final class BoardScanner {
                 }
                 fillHoles(m);
                 System.arraycopy(m, 0, o.mask, cell * MASK * MASK, MASK * MASK);
+            }
+        }
+        // pemeriksaan kewajaran: kotak terang seragam, kotak gelap seragam, dan keduanya jelas berbeda
+        {
+            int[] cr = new int[64], cg = new int[64], cb = new int[64];
+            int[] med = new int[2];
+            int total = 0;
+            boolean enough = true;
+            for (int par = 0; par < 2; par++) {
+                int n = 0;
+                for (int cell = 0; cell < 64; cell++) {
+                    if (!hasBg[cell] || ((cell / 8 + cell % 8) & 1) != par) continue;
+                    cr[n] = r(bgc[cell]); cg[n] = g(bgc[cell]); cb[n] = b(bgc[cell]);
+                    n++;
+                }
+                if (n < 20) { enough = false; break; }
+                med[par] = (median(cr, n) << 16) | (median(cg, n) << 8) | median(cb, n);
+            }
+            if (!enough) {
+                o.plausible = false;
+            } else {
+                int fit = 0;
+                for (int cell = 0; cell < 64; cell++) {
+                    if (!hasBg[cell]) continue;
+                    total++;
+                    if (dist(bgc[cell], med[(cell / 8 + cell % 8) & 1]) <= 90) fit++;
+                }
+                o.plausible = total >= 48 && fit * 100 >= 78 * total && dist(med[0], med[1]) >= 45;
             }
         }
         // ambang putih/hitam (Otsu) dari proporsi piksel terang pada bidak
