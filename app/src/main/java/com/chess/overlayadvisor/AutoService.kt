@@ -104,6 +104,10 @@ class AutoService : Service() {
     private var arrowLayer: ArrowLayer? = null
     private var bar: LinearLayout? = null
     private var statusView: TextView? = null
+    private var moveButton: TextView? = null
+    private data class PendingMove(val fen: String, val x1: Float, val y1: Float, val x2: Float, val y2: Float)
+    @Volatile private var pendingMove: PendingMove? = null
+    @Volatile private var moveArmed = false
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -228,7 +232,23 @@ class AutoService : Service() {
             }
             setOnClickListener { stopSelf() }
         }
+        val move = TextView(this).apply {
+            text = "GERAK BIDAK"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(35, 125, 75))
+                cornerRadius = dp(14).toFloat()
+            }
+            setOnClickListener { confirmOrRunMove() }
+        }
+        moveButton = move
         box.addView(st)
+        box.addView(move, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(6) })
         box.addView(stop, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(8) })
@@ -257,6 +277,53 @@ class AutoService : Service() {
             }
         })
         wm.addView(box, bp)
+    }
+
+    private fun setMoveButton(label: String, enabled: Boolean) {
+        main.post {
+            moveButton?.text = label
+            moveButton?.isEnabled = enabled
+            moveButton?.alpha = if (enabled) 1f else 0.45f
+        }
+    }
+
+    /** Tekan sekali untuk meninjau, tekan lagi untuk mengirim langkah yang sama. */
+    private fun confirmOrRunMove() {
+        val move = pendingMove
+        if (move == null) {
+            Toast.makeText(this, "Belum ada langkah yang siap", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!moveArmed) {
+            moveArmed = true
+            setMoveButton("KONFIRMASI", true)
+            Toast.makeText(this, "Periksa panah dan langkah, lalu tekan KONFIRMASI", Toast.LENGTH_LONG).show()
+            return
+        }
+        moveArmed = false
+        setMoveButton("MENGIRIM…", false)
+        if (!SharedState.accessibilityOn || SharedState.sourcePkg.isNullOrBlank() ||
+            SharedState.foregroundPkg != SharedState.sourcePkg ||
+            SharedState.sourceFen != move.fen ||
+            System.currentTimeMillis() - SharedState.sourceStamp > 2500L) {
+            pendingMove = null
+            setMoveButton("GERAK BIDAK", false)
+            Toast.makeText(this, "Dibatalkan: papan berubah atau layanan tidak aktif", Toast.LENGTH_LONG).show()
+            return
+        }
+        val service = ForegroundWatcherService.instance
+        if (service == null) {
+            setMoveButton("GERAK BIDAK", false)
+            Toast.makeText(this, "Aktifkan layanan aksesibilitas Chess Overlay", Toast.LENGTH_LONG).show()
+            return
+        }
+        service.tapMove(move.x1, move.y1, move.x2, move.y2) { ok ->
+            main.post {
+                pendingMove = null
+                setMoveButton("GERAK BIDAK", false)
+                Toast.makeText(this, if (ok) "Sentuhan dikirim; periksa papan" else "Gagal mengirim sentuhan", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun status(s: String) {
@@ -536,7 +603,11 @@ class AutoService : Service() {
                 return@execute
             }
             arrowSq = intArrayOf(Move.from(mv), Move.to(mv))
-            showArrow(ArrowOverlay.shape(gridNow, flipped, Move.from(mv), Move.to(mv)))
+            val shape = ArrowOverlay.shape(gridNow, flipped, Move.from(mv), Move.to(mv))
+            pendingMove = PendingMove(fen, shape.x1, shape.y1, shape.x2, shape.y2)
+            moveArmed = false
+            setMoveButton("GERAK BIDAK", SharedState.accessibilityOn && SharedState.sourcePkg != null)
+            showArrow(shape)
             status("➜ " + Move.uci(mv) + "  " + Engine.scoreText(best.score, 1) + "  (" + engineName + ")")
         }
     }
@@ -584,6 +655,7 @@ class AutoService : Service() {
         gen++
         SharedState.sourceFen = null
         SharedState.sourcePkg = null
+        pendingMove = null
         try { uci?.stop() } catch (e: Exception) { }
         try { reader?.setOnImageAvailableListener(null, null) } catch (e: Exception) { }
         try { virtualDisplay?.release() } catch (e: Exception) { }
