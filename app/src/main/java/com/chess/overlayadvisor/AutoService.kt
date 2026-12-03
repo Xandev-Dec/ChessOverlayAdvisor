@@ -570,13 +570,11 @@ class AutoService : Service() {
         analyzedFen = fen
         gen++
         uci?.stop()
-        if (!(tracker.myTurn() || tracker.sideUncertain)) {
-            arrowSq = intArrayOf(-1, -1)
-            showArrow(null)
-            status("● Giliran lawan…")
-            return
-        }
-        status("● Menghitung langkah terbaik…")
+        // Analisis mengikuti sisi yang tercantum sebagai giliran pada FEN, bukan
+        // hanya sisi yang berada di bawah layar. Dengan begitu pengguna dapat
+        // berlatih memakai putih maupun hitam, termasuk saat papan tidak dibalik.
+        val sideLabel = if (pos.side == Position.WHITE) "putih" else "hitam"
+        status("● Menghitung langkah terbaik untuk $sideLabel…")
         val myGen = gen
         val flipped = tracker.flipped
         val gridNow = g
