@@ -292,6 +292,15 @@ class OverlayService : Service() {
             onPositionChanged = { status.text = it }
         }
         var follow = true
+        // 0=ikuti orientasi layar, 1=lihat dari putih, 2=lihat dari hitam.
+        var orientationMode = 0
+        fun applyBoardOrientation(sourceFlipped: Boolean) {
+            board.flipped = when (orientationMode) {
+                1 -> false
+                2 -> true
+                else -> sourceFlipped
+            }
+        }
         val syncNote = TextView(this).apply {
             textSize = 11f
             setTextColor(Color.rgb(150, 220, 160))
@@ -320,7 +329,7 @@ class OverlayService : Service() {
                 if (SharedState.guessId != loadedGuessId) {
                     loadedGuessId = SharedState.guessId
                     follow = false
-                    board.flipped = SharedState.guessFlipped
+                    applyBoardOrientation(SharedState.guessFlipped)
                     board.setPosition(gf)
                     board.editMode = true
                     actions3.visibility = View.VISIBLE
@@ -343,7 +352,7 @@ class OverlayService : Service() {
             if (follow) {
                 val sp = try { com.catur.overlay.chess.Position.fromFen(src) } catch (e: Exception) { null }
                 if (sp != null && (board.diffCount(sp) != 0 || board.pos.side != sp.side)) {
-                    board.flipped = SharedState.sourceFlipped
+                    applyBoardOrientation(SharedState.sourceFlipped)
                     board.setPosition(src)
                 }
                 syncNote.setTextColor(Color.rgb(150, 220, 160))
@@ -391,6 +400,16 @@ class OverlayService : Service() {
             analysisBtn?.text = if (board.analysisOn) "ANALISIS: ON" else "ANALISIS: MATI"
         }
         actions2.addView(analysisBtn, LinearLayout.LayoutParams(0, dp(42), 2f))
+        val sideBtn = makeButton("SISI: AUTO") {
+            orientationMode = (orientationMode + 1) % 3
+            applyBoardOrientation(SharedState.sourceFlipped)
+            sideBtn.text = when (orientationMode) {
+                1 -> "SISI: PUTIH"
+                2 -> "SISI: HITAM"
+                else -> "SISI: AUTO"
+            }
+        }
+        actions2.addView(sideBtn, LinearLayout.LayoutParams(0, dp(42), 2f))
         actions2.addView(makeButton("TUTUP") { hidePractice() }, LinearLayout.LayoutParams(0, dp(42), 1f))
 
         actions3.addView(makeButton("GILIRAN") { board.toggleSide() }, LinearLayout.LayoutParams(0, dp(42), 1f))
