@@ -291,7 +291,9 @@ class OverlayService : Service() {
         val board = PracticeBoardView(this).apply {
             onPositionChanged = { status.text = it }
         }
-        var follow = true
+        // Papan latihan selalu mandiri saat dibuka. Sinkronisasi layar hanya aktif
+        // setelah pengguna menekan SAMAKAN atau sumber layar benar-benar tersedia.
+        var follow = false
         // 0=ikuti orientasi layar, 1=lihat dari putih, 2=lihat dari hitam.
         var orientationMode = 0
         fun applyBoardOrientation(sourceFlipped: Boolean) {
@@ -305,7 +307,7 @@ class OverlayService : Service() {
             textSize = 11f
             setTextColor(Color.rgb(150, 220, 160))
             gravity = Gravity.CENTER
-            text = "Sinkron: menunggu AUTO"
+            text = "Mode latihan mandiri · papan siap digunakan"
         }
         // Mode cermin: gerakan pada papan analisis tidak mematikan sinkronisasi.
         // Posisi layar tetap menjadi sumber utama dan akan diperbarui otomatis.
@@ -346,7 +348,10 @@ class OverlayService : Service() {
             val src = SharedState.sourceFen
             if (src == null) {
                 syncNote.setTextColor(Color.LTGRAY)
-                syncNote.text = "Sinkron: belum ada papan dari layar (jalankan AUTO)"
+                syncNote.text = if (follow)
+                    "Menunggu sumber layar… papan latihan tetap bisa digunakan"
+                else
+                    "Mode latihan mandiri · belum terhubung ke layar"
                 return
             }
             if (follow) {
