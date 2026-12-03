@@ -544,7 +544,10 @@ class AutoService : Service() {
             SharedState.sourceFen = game.current().toFen()
             SharedState.sourceFlipped = tracker.flipped
             SharedState.sourceStamp = System.currentTimeMillis()
-            if (SharedState.sourcePkg == null) SharedState.sourcePkg = SharedState.foregroundPkg
+            // Kunci sumber hanya ke aplikasi Chess.com, bukan paket sementara dari overlay/sistem.
+            if (SharedState.sourcePkg == null && SharedState.foregroundPkg == "com.chess") {
+                SharedState.sourcePkg = "com.chess"
+            }
         }
         if (game == null) {
             status("● Papan ditemukan. Menunggu posisi awal / langkah…")
