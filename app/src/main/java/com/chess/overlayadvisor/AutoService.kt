@@ -419,6 +419,23 @@ class AutoService : Service() {
             ArrowOverlay(raw, g, tracker.flipped, arrowSq[0], arrowSq[1]) else raw
         val obs = BoardScanner.read(px, g, null)
         val result = tracker.update(obs)
+        val af = SharedState.applyFen
+        if (af != null) {
+            SharedState.applyFen = null
+            if (tracker.adopt(af, SharedState.applyFlipped)) {
+                analyzedFen = ""
+                SharedState.guessFen = null
+                status("✓ Posisi diterapkan, mengikuti partai…")
+            } else {
+                SharedState.guessId++
+                main.post { Toast.makeText(this, "Posisi tidak valid, periksa lagi", Toast.LENGTH_LONG).show() }
+            }
+        }
+        if (result == Tracker.SYNCED && tracker.approximate && tracker.game != null) {
+            SharedState.guessFen = tracker.game!!.current().toFen()
+            SharedState.guessFlipped = tracker.flipped
+            SharedState.guessId++
+        }
         val game = tracker.game
         if (game != null && !tracker.approximate) {
             SharedState.sourceFen = game.current().toFen()
@@ -441,7 +458,7 @@ class AutoService : Service() {
             analyzedFen = ""
             arrowSq = intArrayOf(-1, -1)
             showArrow(null)
-            status("⚠ Partai di tengah: jenis bidak belum pasti. Mulai dari posisi awal agar panah akurat")
+            status("✎ Partai di tengah terbaca. Periksa jenis bidak di Papan, lalu TERAPKAN")
             return
         }
         val pos = game.current()

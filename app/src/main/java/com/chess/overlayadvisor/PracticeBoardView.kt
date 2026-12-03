@@ -35,6 +35,9 @@ class PracticeBoardView(context: Context) : View(context) {
 
     var flipped = false
         set(v) { field = v; invalidate() }
+    /** Mode koreksi: ketuk bidak untuk mengganti jenisnya (warna tetap). */
+    var editMode = false
+        set(v) { field = v; selected = -1; targets = IntArray(0); invalidate() }
     var onPositionChanged: ((String) -> Unit)? = null
     /** Dipanggil saat pengguna sendiri menggerakkan bidak (bukan dari sinkronisasi). */
     var onUserMove: (() -> Unit)? = null
@@ -196,6 +199,19 @@ class PracticeBoardView(context: Context) : View(context) {
             }
             return true
         }
+        if (editMode) {
+            val ec = ((e.x - left) / cell).toInt()
+            val er = ((e.y - top) / cell).toInt()
+            if (e.x >= left && e.y >= top && ec in 0..7 && er in 0..7) {
+                val es = squareAt(ec, er)
+                val ev = pos.b[es]
+                if (ev != 0) {
+                    pos.b[es] = (if (ev > 0) 1 else -1) * ((Math.abs(ev) % 6) + 1)
+                    invalidate()
+                }
+            }
+            return true
+        }
         val col = ((e.x - left) / cell).toInt()
         val row = ((e.y - top) / cell).toInt()
         if (e.x < left || e.y < top || col !in 0..7 || row !in 0..7) return true
@@ -280,6 +296,13 @@ class PracticeBoardView(context: Context) : View(context) {
         hint = -1
         report()
         if (analysisOn) analyze()
+        invalidate()
+    }
+
+    fun toggleSide() {
+        pos.side = -pos.side
+        pos.ep = -1
+        onPositionChanged?.invoke("Giliran: " + (if (pos.side == 1) "Putih" else "Hitam"))
         invalidate()
     }
 

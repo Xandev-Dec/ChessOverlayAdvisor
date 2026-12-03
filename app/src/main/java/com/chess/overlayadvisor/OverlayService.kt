@@ -32,8 +32,23 @@ class OverlayService : Service() {
     private var practiceBoard: PracticeBoardView? = null
     private var practiceStatus: TextView? = null
 
+    private val loop = android.os.Handler(android.os.Looper.getMainLooper())
+    private var seenGuess = SharedState.guessId
+    private val guessWatcher = object : Runnable {
+        override fun run() {
+            if (SharedState.guessFen != null && SharedState.guessId != seenGuess) {
+                seenGuess = SharedState.guessId
+                if (practice == null) {
+                    try { togglePractice() } catch (_: Exception) { }
+                }
+            }
+            loop.postDelayed(this, 700)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        loop.postDelayed(guessWatcher, 700)
         startNotification()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     }
@@ -286,7 +301,30 @@ class OverlayService : Service() {
         board.onUserMove = {
             follow = false   // pengguna menjelajah sendiri: berhenti mengikuti layar
         }
+        var loadedGuessId = -1
+        val actions3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
         fun syncCheck() {
+            val gf = SharedState.guessFen
+            if (gf != null) {
+                if (SharedState.guessId != loadedGuessId) {
+                    loadedGuessId = SharedState.guessId
+                    follow = false
+                    board.flipped = SharedState.guessFlipped
+                    board.setPosition(gf)
+                    board.editMode = true
+                    actions3.visibility = View.VISIBLE
+                }
+                syncNote.setTextColor(Color.rgb(255, 190, 90))
+                syncNote.text = "✎ Ketuk bidak untuk ganti jenis, atur GILIRAN, lalu TERAPKAN"
+                return
+            } else if (board.editMode) {
+                board.editMode = false
+                actions3.visibility = View.GONE
+            }
             val src = SharedState.sourceFen
             if (src == null) {
                 syncNote.setTextColor(Color.LTGRAY)
@@ -350,6 +388,17 @@ class OverlayService : Service() {
         box.addView(board, LinearLayout.LayoutParams(dp(280), dp(280)))
         box.addView(status)
         box.addView(syncNote)
+        actions3.addView(makeButton("GILIRAN") { board.toggleSide() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions3.addView(makeButton("TERAPKAN") {
+            SharedState.applyFen = board.pos.toFen()
+            SharedState.applyFlipped = board.flipped
+            SharedState.guessFen = null
+            board.editMode = false
+            actions3.visibility = View.GONE
+            follow = true
+            status.text = "Posisi diterapkan"
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        box.addView(actions3)
         box.addView(actions)
         box.addView(actions2)
         windowManager.addView(box, params)
@@ -426,6 +475,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        loop.removeCallbacks(guessWatcher)
         hidePractice()
         EngineHub.close()
         try { stopService(Intent(this, AutoService::class.java)) } catch (_: Exception) { }

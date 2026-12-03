@@ -32,6 +32,25 @@ public final class Tracker {
         calmCount = 0;
     }
 
+    /**
+     * Pakai posisi yang sudah dikoreksi pengguna sebagai posisi sebenarnya: jenis bidak pasti,
+     * dan bentuk bidak di layar dipelajari untuk pembacaan berikutnya.
+     */
+    public boolean adopt(String fen, boolean flip) {
+        try {
+            Position p = Position.fromFen(fen);
+            game = new Game(fen);
+            flipped = flip;
+            sideUncertain = false;
+            approximate = false;
+            unmatched = 0;
+            if (prev != null) learnFrom(prev, p);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** Giliran sisi yang berada di bawah layar (pengguna). */
     public boolean myTurn() {
         return game != null && ((game.current().side == 1) != flipped);
@@ -245,10 +264,44 @@ public final class Tracker {
         }
     }
 
+    /** Tebakan jenis bidak dari bentuk saja (tanpa templat): hanya titik awal untuk dikoreksi pengguna. */
+    private void guessByShape(BoardScanner.Observation o, Tracker probe, int[] type) {
+        int len = BoardScanner.MASK * BoardScanner.MASK;
+        String backRank = "RNBQKBNR";
+        for (int color = -1; color <= 1; color += 2) {
+            int n = 0;
+            int[] area = new int[64];
+            int[] cells = new int[64];
+            for (int cell = 0; cell < 64; cell++) {
+                if (o.state[cell] != color) continue;
+                int a = 0;
+                for (int i = 0; i < len; i++) if (o.mask[cell * len + i]) a++;
+                area[cell] = a;
+                cells[n++] = cell;
+            }
+            if (n == 0) continue;
+            int[] sorted = new int[n];
+            for (int i = 0; i < n; i++) sorted[i] = area[cells[i]];
+            java.util.Arrays.sort(sorted);
+            int median = sorted[n / 2];
+            int king = -1;
+            for (int i = 0; i < n; i++) if (king < 0 || area[cells[i]] > area[king]) king = cells[i];
+            for (int i = 0; i < n; i++) {
+                int cell = cells[i];
+                int sq = probe.cellToSquare(cell);
+                int rank = sq >> 3, file = sq & 7;
+                boolean homeRank = (color > 0 && rank == 0) || (color < 0 && rank == 7);
+                if (cell == king) type[cell] = 6;
+                else if (homeRank) type[cell] = "PNBRQK".indexOf(backRank.charAt(file)) + 1 == 6 ? 5 : "PNBRQK".indexOf(backRank.charAt(file)) + 1;
+                else if (area[cell] <= median * 1.2) type[cell] = 1;
+                else type[cell] = 3;
+            }
+        }
+    }
+
     // --------------------------------------------------------- partai berjalan
 
     private int bootstrapMid(BoardScanner.Observation o) {
-        if (!classifier.ready()) return LOST;
         int light = 0, dark = 0, total = 0;
         for (int cell = 0; cell < 64; cell++) {
             int s = o.state[cell];
@@ -264,52 +317,57 @@ public final class Tracker {
         int len = BoardScanner.MASK * BoardScanner.MASK;
         int[] type = new int[64];
         double[][] sc = new double[64][];
-        for (int cell = 0; cell < 64; cell++) {
-            int s = o.state[cell];
-            if (s == 0 || s == 2) continue;
-            boolean[] m = new boolean[len];
-            System.arraycopy(o.mask, cell * len, m, 0, len);
-            sc[cell] = classifier.scores(m, s);
-        }
-        // raja: tepat satu per warna
-        for (int color = -1; color <= 1; color += 2) {
-            int kingCell = -1;
-            double kb = -1;
+        boolean ready = classifier.ready();
+        if (ready) {
             for (int cell = 0; cell < 64; cell++) {
-                if (sc[cell] == null || o.state[cell] != color) continue;
-                if (sc[cell][6] > kb) { kb = sc[cell][6]; kingCell = cell; }
+                int s = o.state[cell];
+                if (s == 0 || s == 2) continue;
+                boolean[] m = new boolean[len];
+                System.arraycopy(o.mask, cell * len, m, 0, len);
+                sc[cell] = classifier.scores(m, s);
             }
-            if (kingCell < 0) return LOST;
-            type[kingCell] = 6;
-        }
-        for (int cell = 0; cell < 64; cell++) {
-            if (sc[cell] == null || type[cell] != 0) continue;
-            int sq = probe.cellToSquare(cell);
-            int rank = sq >> 3;
-            int bestT = 0;
-            double bs = -1;
-            for (int t = 1; t <= 5; t++) {
-                if (t == 1 && (rank == 0 || rank == 7)) continue;
-                if (sc[cell][t] > bs) { bs = sc[cell][t]; bestT = t; }
-            }
-            type[cell] = bestT;
-        }
-        // paling banyak 8 bidak per warna
-        for (int color = -1; color <= 1; color += 2) {
-            while (true) {
-                int pawns = 0, worst = -1;
-                double wv = 1e9;
+            // raja: tepat satu per warna
+            for (int color = -1; color <= 1; color += 2) {
+                int kingCell = -1;
+                double kb = -1;
                 for (int cell = 0; cell < 64; cell++) {
-                    if (sc[cell] == null || o.state[cell] != color || type[cell] != 1) continue;
-                    pawns++;
-                    if (sc[cell][1] < wv) { wv = sc[cell][1]; worst = cell; }
+                    if (sc[cell] == null || o.state[cell] != color) continue;
+                    if (sc[cell][6] > kb) { kb = sc[cell][6]; kingCell = cell; }
                 }
-                if (pawns <= 8) break;
-                int bestT = 2;
-                double bs = -1;
-                for (int t = 2; t <= 5; t++) if (sc[worst][t] > bs) { bs = sc[worst][t]; bestT = t; }
-                type[worst] = bestT;
+                if (kingCell < 0) return LOST;
+                type[kingCell] = 6;
             }
+            for (int cell = 0; cell < 64; cell++) {
+                if (sc[cell] == null || type[cell] != 0) continue;
+                int sq = probe.cellToSquare(cell);
+                int rank = sq >> 3;
+                int bestT = 0;
+                double bs = -1;
+                for (int t = 1; t <= 5; t++) {
+                    if (t == 1 && (rank == 0 || rank == 7)) continue;
+                    if (sc[cell][t] > bs) { bs = sc[cell][t]; bestT = t; }
+                }
+                type[cell] = bestT;
+            }
+            // paling banyak 8 bidak per warna
+            for (int color = -1; color <= 1; color += 2) {
+                while (true) {
+                    int pawns = 0, worst = -1;
+                    double wv = 1e9;
+                    for (int cell = 0; cell < 64; cell++) {
+                        if (sc[cell] == null || o.state[cell] != color || type[cell] != 1) continue;
+                        pawns++;
+                        if (sc[cell][1] < wv) { wv = sc[cell][1]; worst = cell; }
+                    }
+                    if (pawns <= 8) break;
+                    int bestT = 2;
+                    double bs = -1;
+                    for (int t = 2; t <= 5; t++) if (sc[worst][t] > bs) { bs = sc[worst][t]; bestT = t; }
+                    type[worst] = bestT;
+                }
+            }
+        } else {
+            guessByShape(o, probe, type);
         }
         int[] board = new int[64];
         for (int cell = 0; cell < 64; cell++) {
@@ -344,9 +402,8 @@ public final class Tracker {
         }
         if (pos.inCheckOf(-pos.side)) {                 // lawan tidak boleh sedang diskak: coba sisi lain
             pos.side = -pos.side;
-            if (pos.inCheckOf(-pos.side)) return LOST;
+            if (pos.inCheckOf(-pos.side)) pos.side = -pos.side;   // tetap salah: pengguna yang mengoreksi
         }
-        if (pos.legal().length == 0) return LOST;
         game = new Game(pos.toFen());
         flipped = !whiteBottom;
         sideUncertain = true;

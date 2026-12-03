@@ -11,4 +11,13 @@ object SharedState {
     @Volatile var foregroundPkg: String? = null
     @Volatile var sourcePkg: String? = null
     @Volatile var accessibilityOn: Boolean = false
+
+    /** Partai terdeteksi di tengah: tebakan posisi untuk dikoreksi pengguna di papan analisis. */
+    @Volatile var guessFen: String? = null
+    @Volatile var guessFlipped: Boolean = false
+    @Volatile var guessId: Int = 0
+
+    /** Posisi yang sudah dikoreksi pengguna, menunggu diterapkan oleh AutoService. */
+    @Volatile var applyFen: String? = null
+    @Volatile var applyFlipped: Boolean = false
 }
