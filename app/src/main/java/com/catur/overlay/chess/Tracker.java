@@ -26,6 +26,8 @@ public final class Tracker {
 
     public void reset() {
         game = null;
+        flipped = false;
+        sideUncertain = false;
         approximate = false;
         prev = null;
         unmatched = 0;
@@ -430,7 +432,10 @@ public final class Tracker {
         if (board[60] == -Position.K && board[63] == -Position.R) castle.append('k');
         if (board[60] == -Position.K && board[56] == -Position.R) castle.append('q');
         if (castle.length() == 0) castle.append('-');
-        String base = fen + (whiteBottom ? " w " : " b ") + castle + " - 0 1";
+        // Orientasi papan tidak memberi tahu siapa yang sedang mendapat giliran.
+        // Mulai dari putih sebagai tebakan netral; sideUncertain membuat update()
+        // mencoba sisi sebaliknya ketika perubahan langkah tidak cocok.
+        String base = fen + " w " + castle + " - 0 1";
         Position pos;
         try {
             pos = Position.fromFen(base);
