@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -25,13 +26,11 @@ class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var panel: LinearLayout? = null
-    private var boardView: BoardGuideView? = null
-    private var statusView: TextView? = null
-    private var expanded = false
-    private var panelParams: WindowManager.LayoutParams? = null
-
-    private val blue = Color.rgb(48, 112, 196)
-    private val dark = Color.rgb(25, 32, 45)
+    private var guide: BoardGuideView? = null
+    private var practice: LinearLayout? = null
+    private var practiceParams: WindowManager.LayoutParams? = null
+    private var practiceBoard: PracticeBoardView? = null
+    private var practiceStatus: TextView? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -42,9 +41,13 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (panel == null) {
             try {
-                showPanel()
+                showOverlay()
             } catch (e: Exception) {
-                Toast.makeText(this, "Gagal menampilkan panel: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this,
+                    "Gagal menampilkan panel: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
                 stopSelf()
             }
         }
@@ -53,134 +56,157 @@ class OverlayService : Service() {
 
     private fun startNotification() {
         val channelId = "chess_overlay_channel"
+
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(channelId, "Chess Overlay", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(
+                channelId,
+                "Chess Overlay",
+                NotificationManager.IMPORTANCE_LOW
+            )
         )
 
         val notification = Notification.Builder(this, channelId)
-            .setContentTitle("ChessOverlayAdvisor aktif")
-            .setContentText("Panel catur sedang berjalan")
+            .setContentTitle("Chess Overlay aktif")
+            .setContentText("Panel melayang sedang berjalan")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(
+                1,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
         } else {
             startForeground(1, notification)
         }
     }
 
-    private fun showPanel() {
+    private fun showOverlay() {
+        val metrics = resources.displayMetrics
+        val density = metrics.density
+
+        // Grid 8x8: persegi selebar layar (papan di aplikasi catur umumnya penuh lebar),
+        // di tengah vertikal. Posisi dan ukuran bisa disesuaikan dengan tombol.
+        val boardSize = metrics.widthPixels.toFloat()
+        val left = 0f
+        val top = (metrics.heightPixels - boardSize) / 2f
+
+        val guideView = BoardGuideView(this).apply {
+            boardRect.set(left, top, left + boardSize, top + boardSize)
+            visibility = View.GONE
+        }
+        guide = guideView
+
+        // Lapisan grid tidak bisa disentuh, jadi tap tetap sampai ke aplikasi catur.
+        val guideParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+        windowManager.addView(guideView, guideParams)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(10))
-            background = rounded(dark, dp(16), blue, dp(2))
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(3), dp(2), dp(5))
-        }
-
-        val title = TextView(this).apply {
-            text = "♟ ChessOverlayAdvisor"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(title, LinearLayout.LayoutParams(0, dp(42), 1f))
-
-        val expandButton = makeButton("＋") { setExpanded(!expanded) }
-        expandButton.contentDescription = "Perbesar atau perkecil panel"
-        header.addView(expandButton, LinearLayout.LayoutParams(dp(48), dp(42)))
-
-        val closeButton = makeButton("×") { stopSelf() }
-        closeButton.contentDescription = "Tutup panel"
-        header.addView(closeButton, LinearLayout.LayoutParams(dp(44), dp(42)))
-
-        // Sentuh dan geser bagian judul untuk memindahkan panel.
-        header.setOnTouchListener(object : View.OnTouchListener {
-            private var startX = 0
-            private var startY = 0
-            private var touchX = 0f
-            private var touchY = 0f
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                val params = panelParams ?: return false
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        startX = params.x
-                        startY = params.y
-                        touchX = event.rawX
-                        touchY = event.rawY
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        params.x = startX + (event.rawX - touchX).toInt()
-                        params.y = startY + (event.rawY - touchY).toInt()
-                        try {
-                            panel?.let { windowManager.updateViewLayout(it, params) }
-                        } catch (_: Exception) { }
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> return true
-                }
-                return false
+            setPadding(12, 12, 12, 12)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(25, 32, 45))
+                cornerRadius = 20f
+                setStroke(2, Color.rgb(80, 150, 255))
             }
+        }
+
+        val header = TextView(this).apply {
+            text = "♟ CHESS OVERLAY"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(8, 8, 8, 12)
+        }
+
+        val sizeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val moveRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val resizeStep = 12f * density
+        val moveStep = 10f * density
+
+        sizeRow.addView(makeButton("GRID") {
+            guideView.visibility =
+                if (guideView.visibility == View.VISIBLE) View.GONE
+                else View.VISIBLE
         })
+        sizeRow.addView(makeButton("+") { resizeGuide(resizeStep) })
+        sizeRow.addView(makeButton("-") { resizeGuide(-resizeStep) })
+        sizeRow.addView(makeButton("PAPAN") { togglePractice() })
+        sizeRow.addView(makeButton("X") { stopSelf() })
+
+        moveRow.addView(makeButton("←") { moveGuide(-moveStep, 0f) })
+        moveRow.addView(makeButton("↑") { moveGuide(0f, -moveStep) })
+        moveRow.addView(makeButton("↓") { moveGuide(0f, moveStep) })
+        moveRow.addView(makeButton("→") { moveGuide(moveStep, 0f) })
 
         root.addView(header)
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-
-        val board = BoardGuideView(this).apply {
-            onPositionChanged = { message ->
-                statusView?.text = message
-            }
-        }
-        boardView = board
-        content.addView(
-            board,
-            LinearLayout.LayoutParams(dp(280), dp(280))
-        )
-
-        val status = TextView(this).apply {
-            text = "Posisi awal • ketuk bidak lalu kotak tujuan"
-            textSize = 11f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(6))
-        }
-        statusView = status
-        content.addView(status, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
-
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        actions.addView(makeButton("RESET") {
-            boardView?.resetBoard()
-            statusView?.text = "Posisi awal diatur ulang"
-        }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        actions.addView(makeButton("KECILKAN") {
-            setExpanded(false)
-        }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        content.addView(actions)
-
-        root.addView(content)
+        root.addView(sizeRow)
+        root.addView(moveRow)
         panel = root
 
-        panelParams = WindowManager.LayoutParams(
-            dp(72),
+        val panelParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 20
+            y = 180
+        }
+        windowManager.addView(root, panelParams)
+    }
+
+    /** Papan latihan manual 8x8 (jendela terpisah, bisa digeser dan ditutup). */
+    private fun togglePractice() {
+        if (practice != null) {
+            hidePractice()
+            return
+        }
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(25, 32, 45))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(2), Color.rgb(48, 112, 196))
+            }
+        }
+        val title = TextView(this).apply {
+            text = "♟ Papan latihan (geser di sini)"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(8))
+        }
+        val params = WindowManager.LayoutParams(
+            dp(312),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -190,59 +216,135 @@ class OverlayService : Service() {
             x = dp(12)
             y = dp(120)
         }
+        title.setOnTouchListener(object : View.OnTouchListener {
+            var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
+            override fun onTouch(v: View, e: MotionEvent): Boolean {
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        sx = params.x; sy = params.y; tx = e.rawX; ty = e.rawY
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.x = sx + (e.rawX - tx).toInt()
+                        params.y = sy + (e.rawY - ty).toInt()
+                        try { windowManager.updateViewLayout(box, params) } catch (_: Exception) { }
+                    }
+                }
+                return true
+            }
+        })
+        val status = TextView(this).apply {
+            text = "Ketuk bidak lalu kotak tujuan"
+            textSize = 11f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(6))
+        }
+        val board = PracticeBoardView(this).apply {
+            onPositionChanged = { status.text = it }
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        actions.addView(makeButton("RESET") {
+            board.resetBoard()
+            status.text = "Posisi awal diatur ulang"
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(makeButton("TUTUP") { hidePractice() },
+            LinearLayout.LayoutParams(0, dp(42), 1f))
 
-        windowManager.addView(root, panelParams)
-        setExpanded(false)
+        box.addView(title)
+        box.addView(board, LinearLayout.LayoutParams(dp(280), dp(280)))
+        box.addView(status)
+        box.addView(actions)
+        windowManager.addView(box, params)
+        practice = box
+        practiceParams = params
+        practiceBoard = board
+        practiceStatus = status
     }
 
-    private fun setExpanded(value: Boolean) {
-        expanded = value
-        val root = panel ?: return
-        val params = panelParams ?: return
-        val content = if (root.childCount > 1) root.getChildAt(1) else return
-        content.visibility = if (value) View.VISIBLE else View.GONE
-        params.width = if (value) dp(312) else dp(190)
-        try {
-            windowManager.updateViewLayout(root, params)
-        } catch (_: Exception) { }
+    private fun hidePractice() {
+        practice?.let {
+            try { windowManager.removeView(it) } catch (_: Exception) { }
+        }
+        practice = null
+        practiceParams = null
+        practiceBoard = null
+        practiceStatus = null
     }
 
-    private fun makeButton(label: String, action: () -> Unit): Button {
+    /** step > 0 membesarkan grid, step < 0 mengecilkan (dalam piksel per sisi). */
+    private fun resizeGuide(step: Float) {
+        val view = guide ?: return
+        val metrics = resources.displayMetrics
+        val rect = view.boardRect
+        val delta: Float
+        if (step > 0f) {
+            // Membesar: berhenti tepat di tepi layar, bukan menolak langkah penuh.
+            delta = minOf(
+                step,
+                rect.left,
+                metrics.widthPixels - rect.right,
+                rect.top,
+                metrics.heightPixels - rect.bottom
+            )
+        } else {
+            // Mengecil: jaga ukuran minimum.
+            val minWidth = 160f * metrics.density
+            if (rect.width() <= minWidth) return
+            delta = maxOf(step, -(rect.width() - minWidth) / 2f)
+        }
+        if (delta == 0f) return
+        rect.inset(-delta, -delta)
+        view.invalidate()
+    }
+
+    /** Geser grid (dalam piksel); posisinya dijaga tetap di dalam layar. */
+    private fun moveGuide(dx: Float, dy: Float) {
+        val view = guide ?: return
+        val metrics = resources.displayMetrics
+        val rect = view.boardRect
+        val minDx = -rect.left
+        val maxDx = metrics.widthPixels - rect.right
+        val minDy = -rect.top
+        val maxDy = metrics.heightPixels - rect.bottom
+        val moveX = if (minDx <= maxDx) dx.coerceIn(minDx, maxDx) else 0f
+        val moveY = if (minDy <= maxDy) dy.coerceIn(minDy, maxDy) else 0f
+        if (moveX == 0f && moveY == 0f) return
+        rect.offset(moveX, moveY)
+        view.invalidate()
+    }
+
+    private fun makeButton(
+        label: String,
+        action: () -> Unit
+    ): Button {
         return Button(this).apply {
             text = label
             textSize = 11f
-            isAllCaps = false
             setTextColor(Color.WHITE)
-            background = rounded(blue, dp(9))
-            setPadding(dp(4), 0, dp(4), 0)
+            backgroundTintList = ColorStateList.valueOf(Color.rgb(45, 105, 190))
             setOnClickListener { action() }
         }
     }
 
-    private fun rounded(
-        color: Int,
-        radius: Int,
-        strokeColor: Int? = null,
-        strokeWidth: Int = 0
-    ) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = radius.toFloat()
-        if (strokeColor != null && strokeWidth > 0) {
-            setStroke(strokeWidth, strokeColor)
-        }
-    }
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
-
     override fun onDestroy() {
+        hidePractice()
         panel?.let {
-            try { windowManager.removeView(it) } catch (_: Exception) { }
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        guide?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
         }
         panel = null
-        boardView = null
-        statusView = null
-        panelParams = null
+        guide = null
         super.onDestroy()
     }
 
