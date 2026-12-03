@@ -66,29 +66,41 @@ private class ImagePix(
 
 /** Menggambar panah langkah terbaik tepat di atas papan asli di layar. */
 private class ArrowLayer(ctx: Context) : View(ctx) {
-    var shape: ArrowOverlay.Shape? = null
+    var shapes: List<ArrowOverlay.Shape> = emptyList()
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val colors = intArrayOf(
+        Color.rgb(28, 125, 235),
+        Color.rgb(0, 190, 205),
+        Color.rgb(245, 165, 35)
+    )
 
     override fun onDraw(c: Canvas) {
-        val s = shape ?: return
+        if (shapes.isEmpty()) return
         val loc = IntArray(2)
         getLocationOnScreen(loc)
         c.save()
         c.translate(-loc[0].toFloat(), -loc[1].toFloat())
-        p.color = Color.argb(ArrowOverlay.ALPHA255, 0, 200, 83)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = s.ringW
-        c.drawCircle(s.x1, s.y1, s.ringR, p)
-        p.strokeWidth = s.lineW
-        p.strokeCap = Paint.Cap.ROUND
-        c.drawLine(s.x1, s.y1, s.lx2, s.ly2, p)
-        p.style = Paint.Style.FILL
-        val path = Path()
-        path.moveTo(s.x2, s.y2)
-        path.lineTo(s.b1x, s.b1y)
-        path.lineTo(s.b2x, s.b2y)
-        path.close()
-        c.drawPath(path, p)
+        shapes.take(3).forEachIndexed { index, s ->
+            p.color = colors[index]
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = s.ringW
+            c.drawCircle(s.x1, s.y1, s.ringR, p)
+            p.strokeWidth = s.lineW
+            p.strokeCap = Paint.Cap.ROUND
+            c.drawLine(s.x1, s.y1, s.lx2, s.ly2, p)
+            p.style = Paint.Style.FILL
+            val path = Path()
+            path.moveTo(s.x2, s.y2)
+            path.lineTo(s.b1x, s.b1y)
+            path.lineTo(s.b2x, s.b2y)
+            path.close()
+            c.drawPath(path, p)
+            p.textSize = (s.lineW * 2.1f).coerceAtLeast(22f)
+            p.typeface = Typeface.DEFAULT_BOLD
+            p.setShadowLayer(3f, 1f, 1f, Color.BLACK)
+            c.drawText("#${index + 1}", s.x2 + s.lineW, s.y2 - s.lineW, p)
+            p.clearShadowLayer()
+        }
         c.restore()
     }
 }
@@ -330,9 +342,9 @@ class AutoService : Service() {
         main.post { statusView?.text = s }
     }
 
-    private fun showArrow(shape: ArrowOverlay.Shape?) {
+    private fun showArrow(shapes: List<ArrowOverlay.Shape>?) {
         main.post {
-            arrowLayer?.shape = shape
+            arrowLayer?.shapes = shapes ?: emptyList()
             arrowLayer?.invalidate()
         }
     }
@@ -584,32 +596,37 @@ class AutoService : Service() {
         analyzer.execute {
             if (myGen != gen) return@execute
             val a: Analyzer = uci?.takeIf { it.isAlive() } ?: fallback
-            val res = try { a.analyze(Position.fromFen(fen), 40, 1500, 1) } catch (e: Exception) { null }
+            val posNow = Position.fromFen(fen)
+            val res = try { a.analyze(posNow, 40, 2200, 3) } catch (e: Exception) { null }
             if (myGen != gen) return@execute
-            val best = res?.best()
-            if (best == null) {
-                status("● Tidak ada langkah")
-                return@execute
+            val legalNow = posNow.legal()
+            val candidates = (res?.lines ?: emptyList()).take(3).filter { line ->
+                val mv = line.move
+                val fromState = obs.state[tracker.squareToCell(Move.from(mv))]
+                val toState = obs.state[tracker.squareToCell(Move.to(mv))]
+                legalNow.contains(mv) && fromState != 0 && fromState != 2 && toState != fromState
             }
-            val mv = best.move
-            // Pengaman: langkah harus legal di posisi itu dan sesuai dengan yang tampak di layar.
-            val legalNow = Position.fromFen(fen).legal().contains(mv)
-            val sFrom = obs.state[tracker.squareToCell(Move.from(mv))]
-            val sTo = obs.state[tracker.squareToCell(Move.to(mv))]
-            if (!legalNow || sFrom == 0 || sFrom == 2 || sTo == sFrom) {
+            if (candidates.isEmpty()) {
                 analyzedFen = ""
                 arrowSq = intArrayOf(-1, -1)
                 showArrow(null)
-                status("● Pembacaan tidak cocok, memeriksa ulang…")
+                status("● Pembacaan belum cocok, memeriksa ulang…")
                 return@execute
             }
-            arrowSq = intArrayOf(Move.from(mv), Move.to(mv))
-            val shape = ArrowOverlay.shape(gridNow, flipped, Move.from(mv), Move.to(mv))
-            pendingMove = PendingMove(fen, shape.x1, shape.y1, shape.x2, shape.y2)
+            val bestMove = candidates.first().move
+            arrowSq = intArrayOf(Move.from(bestMove), Move.to(bestMove))
+            val shapes = candidates.map { line ->
+                ArrowOverlay.shape(gridNow, flipped, Move.from(line.move), Move.to(line.move))
+            }
+            val bestShape = shapes.first()
+            pendingMove = PendingMove(fen, bestShape.x1, bestShape.y1, bestShape.x2, bestShape.y2)
             moveArmed = false
             setMoveButton("GERAK BIDAK", SharedState.accessibilityOn && SharedState.sourcePkg != null)
-            showArrow(shape)
-            status("➜ " + Move.uci(mv) + "  " + Engine.scoreText(best.score, 1) + "  (" + engineName + ")")
+            showArrow(shapes)
+            val labels = candidates.mapIndexed { index, line ->
+                "#${index + 1} ${Move.uci(line.move)} ${Engine.scoreText(line.score, 1)}"
+            }.joinToString("   ")
+            status("$labels  •  ${res?.depth ?: 0} ply  •  $engineName")
         }
     }
 
