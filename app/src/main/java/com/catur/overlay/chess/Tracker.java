@@ -1,0 +1,344 @@
+package com.catur.overlay.chess;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Mengikuti partai dari hasil pembacaan layar: mengenali posisi awal, lalu mencocokkan setiap
+ * perubahan papan dengan langkah legal (1 atau 2 langkah sekaligus). Bila partai sudah berjalan,
+ * posisi dibaca dari siluet bidak.
+ */
+public final class Tracker {
+    public static final int WAIT = 0, NOCHANGE = 1, STARTED = 2, MOVED = 3, SYNCED = 4, LOST = 5;
+
+    public Game game;
+    /** true bila sisi hitam berada di bawah layar. */
+    public boolean flipped;
+    /** true bila giliran jalan hanya ditebak (partai dibaca di tengah permainan). */
+    public boolean sideUncertain;
+    public final PieceClassifier classifier = new PieceClassifier();
+
+    private BoardScanner.Observation prev;
+    private int unmatched;
+    private int calmCount;
+
+    public void reset() {
+        game = null;
+        prev = null;
+        unmatched = 0;
+        calmCount = 0;
+    }
+
+    /** Giliran sisi yang berada di bawah layar (pengguna). */
+    public boolean myTurn() {
+        return game != null && ((game.current().side == 1) != flipped);
+    }
+
+    // ------------------------------------------------------------ pemetaan
+
+    public int cellToSquare(int cell) {
+        int r = cell / 8, c = cell % 8;
+        int file = flipped ? 7 - c : c;
+        int rank = flipped ? r : 7 - r;
+        return rank * 8 + file;
+    }
+
+    public int squareToCell(int sq) {
+        int file = sq & 7, rank = sq >> 3;
+        int c = flipped ? 7 - file : file;
+        int r = flipped ? rank : 7 - rank;
+        return r * 8 + c;
+    }
+
+    /** Sel yang tertimpa panah dari kotak 'from' ke kotak 'to' (dianggap tidak diketahui saat membaca). */
+    public boolean[] arrowCells(int fromSq, int toSq) {
+        boolean[] u = new boolean[64];
+        int a = squareToCell(fromSq), b = squareToCell(toSq);
+        double x1 = a % 8 + 0.5, y1 = a / 8 + 0.5, x2 = b % 8 + 0.5, y2 = b / 8 + 0.5;
+        for (int i = 0; i <= 48; i++) {
+            double t = i / 48.0;
+            double x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    double xx = x + dx * 0.14, yy = y + dy * 0.14;
+                    int c = (int) Math.floor(xx), r = (int) Math.floor(yy);
+                    if (c >= 0 && c < 8 && r >= 0 && r < 8) u[r * 8 + c] = true;
+                }
+            }
+        }
+        return u;
+    }
+
+    private int[] bySquare(BoardScanner.Observation o) {
+        int[] e = new int[64];
+        for (int cell = 0; cell < 64; cell++) e[cellToSquare(cell)] = o.state[cell];
+        return e;
+    }
+
+    private static int stateOf(int piece) { return piece == 0 ? 0 : (piece > 0 ? 1 : -1); }
+
+    private static int mismatches(Position p, int[] exp) {
+        int n = 0;
+        for (int sq = 0; sq < 64; sq++) {
+            if (exp[sq] == 2) continue;
+            if (stateOf(p.b[sq]) != exp[sq]) n++;
+        }
+        return n;
+    }
+
+    private static String pattern(Position p) {
+        StringBuilder sb = new StringBuilder(64);
+        for (int sq = 0; sq < 64; sq++) sb.append((char) ('1' + stateOf(p.b[sq])));
+        return sb.toString();
+    }
+
+    private static boolean sameObservation(BoardScanner.Observation a, BoardScanner.Observation b) {
+        for (int i = 0; i < 64; i++) {
+            if (a.state[i] == 2 || b.state[i] == 2) continue;
+            if (a.state[i] != b.state[i]) return false;
+        }
+        return true;
+    }
+
+    // -------------------------------------------------------------- pembaruan
+
+    public int update(BoardScanner.Observation o) {
+        boolean stable = prev != null && sameObservation(prev, o);
+        prev = o;
+        if (!stable) return WAIT;
+        if (game == null) {
+            int r = tryStart(o);
+            if (r != LOST) return r;
+            return bootstrapMid(o);
+        }
+        int[] exp = bySquare(o);
+        Position cur = game.current();
+        int m0 = mismatches(cur, exp);
+        if (m0 <= 1) {
+            unmatched = 0;
+            if (m0 == 0 && (++calmCount % 6) == 1) learnFrom(o, cur);
+            return NOCHANGE;
+        }
+        List<Integer> seq = findMoves(cur, exp, m0);
+        if (seq == null && sideUncertain) {
+            Position f = cur.copy();
+            f.side = -f.side;
+            f.ep = -1;
+            int mf = mismatches(f, exp);
+            if (mf > 1) {
+                seq = findMoves(f, exp, mf);
+                if (seq != null) game = new Game(f.toFen());
+            }
+        }
+        if (seq != null) {
+            for (int m : seq) game.play(m);
+            sideUncertain = false;
+            unmatched = 0;
+            return MOVED;
+        }
+        int st = tryStart(o);
+        if (st == STARTED) return STARTED;
+        unmatched++;
+        if (unmatched >= 3) {
+            int r = bootstrapMid(o);
+            if (r == SYNCED) { unmatched = 0; return SYNCED; }
+        }
+        return LOST;
+    }
+
+    private List<Integer> findMoves(Position cur, int[] exp, int m0) {
+        // satu langkah
+        int best = 2;
+        List<Integer> bestSeq = null;
+        boolean ambiguous = false;
+        String bestPattern = null;
+        for (int m : cur.legal()) {
+            Position q = cur.play(m);
+            int mm = mismatches(q, exp);
+            if (mm > 1 || mm + 2 > m0) continue;
+            String pat = pattern(q);
+            if (mm < best) {
+                best = mm; bestSeq = new ArrayList<>(); bestSeq.add(m); bestPattern = pat; ambiguous = false;
+            } else if (mm == best && !pat.equals(bestPattern)) {
+                ambiguous = true;
+            }
+        }
+        if (bestSeq != null) return ambiguous ? null : bestSeq;
+        // dua langkah (mis. langkah kita dan balasan lawan terjadi sebelum pembacaan stabil)
+        best = 2;
+        ambiguous = false;
+        bestPattern = null;
+        for (int m1 : cur.legal()) {
+            Position q1 = cur.play(m1);
+            for (int m2 : q1.legal()) {
+                Position q2 = q1.play(m2);
+                int mm = mismatches(q2, exp);
+                if (mm > 1 || mm + 2 > m0) continue;
+                String pat = pattern(q2);
+                if (mm < best) {
+                    best = mm; bestSeq = new ArrayList<>(); bestSeq.add(m1); bestSeq.add(m2); bestPattern = pat; ambiguous = false;
+                } else if (mm == best && !pat.equals(bestPattern)) {
+                    ambiguous = true;
+                }
+            }
+        }
+        return (bestSeq != null && !ambiguous) ? bestSeq : null;
+    }
+
+    // ------------------------------------------------------------- posisi awal
+
+    private int tryStart(BoardScanner.Observation o) {
+        int bad = 0;
+        int topColor = 0, botColor = 0;
+        for (int cell = 0; cell < 64; cell++) {
+            int s = o.state[cell];
+            if (s == 2) continue;
+            int r = cell / 8;
+            if (r >= 2 && r <= 5) {
+                if (s != 0) bad++;
+            } else if (s == 0) {
+                bad++;
+            } else if (r <= 1) {
+                topColor += s;
+            } else {
+                botColor += s;
+            }
+        }
+        if (bad > 1) return LOST;
+        if (botColor == 0 || topColor == 0 || (botColor > 0) == (topColor > 0)) return LOST;
+        // semua bidak di dua baris harus sewarna (toleransi 1 salah baca)
+        if (Math.abs(botColor) < 14 && !hasUnknown(o)) return LOST;
+        boolean whiteBottom = botColor > 0;
+        game = new Game();
+        flipped = !whiteBottom;
+        sideUncertain = false;
+        unmatched = 0;
+        learnFrom(o, game.current());
+        return STARTED;
+    }
+
+    private static boolean hasUnknown(BoardScanner.Observation o) {
+        for (int s : o.state) if (s == 2) return true;
+        return false;
+    }
+
+    private void learnFrom(BoardScanner.Observation o, Position pos) {
+        for (int cell = 0; cell < 64; cell++) {
+            if (o.state[cell] == 0 || o.state[cell] == 2) continue;
+            int piece = pos.b[cellToSquare(cell)];
+            if (piece == 0 || stateOf(piece) != o.state[cell]) continue;
+            boolean[] m = new boolean[BoardScanner.MASK * BoardScanner.MASK];
+            System.arraycopy(o.mask, cell * m.length, m, 0, m.length);
+            classifier.learn(Math.abs(piece), piece > 0 ? 1 : -1, m);
+        }
+    }
+
+    // --------------------------------------------------------- partai berjalan
+
+    private int bootstrapMid(BoardScanner.Observation o) {
+        if (!classifier.ready()) return LOST;
+        int light = 0, dark = 0, total = 0;
+        for (int cell = 0; cell < 64; cell++) {
+            int s = o.state[cell];
+            if (s == 0 || s == 2) continue;
+            total++;
+            if (cell / 8 >= 4) { if (s > 0) light++; else dark++; }
+        }
+        if (total < 2) return LOST;
+        boolean whiteBottom = light >= dark;
+        Tracker probe = new Tracker();
+        probe.flipped = !whiteBottom;
+
+        int len = BoardScanner.MASK * BoardScanner.MASK;
+        int[] type = new int[64];
+        double[][] sc = new double[64][];
+        for (int cell = 0; cell < 64; cell++) {
+            int s = o.state[cell];
+            if (s == 0 || s == 2) continue;
+            boolean[] m = new boolean[len];
+            System.arraycopy(o.mask, cell * len, m, 0, len);
+            sc[cell] = classifier.scores(m, s);
+        }
+        // raja: tepat satu per warna
+        for (int color = -1; color <= 1; color += 2) {
+            int kingCell = -1;
+            double kb = -1;
+            for (int cell = 0; cell < 64; cell++) {
+                if (sc[cell] == null || o.state[cell] != color) continue;
+                if (sc[cell][6] > kb) { kb = sc[cell][6]; kingCell = cell; }
+            }
+            if (kingCell < 0) return LOST;
+            type[kingCell] = 6;
+        }
+        for (int cell = 0; cell < 64; cell++) {
+            if (sc[cell] == null || type[cell] != 0) continue;
+            int sq = probe.cellToSquare(cell);
+            int rank = sq >> 3;
+            int bestT = 0;
+            double bs = -1;
+            for (int t = 1; t <= 5; t++) {
+                if (t == 1 && (rank == 0 || rank == 7)) continue;
+                if (sc[cell][t] > bs) { bs = sc[cell][t]; bestT = t; }
+            }
+            type[cell] = bestT;
+        }
+        // paling banyak 8 bidak per warna
+        for (int color = -1; color <= 1; color += 2) {
+            while (true) {
+                int pawns = 0, worst = -1;
+                double wv = 1e9;
+                for (int cell = 0; cell < 64; cell++) {
+                    if (sc[cell] == null || o.state[cell] != color || type[cell] != 1) continue;
+                    pawns++;
+                    if (sc[cell][1] < wv) { wv = sc[cell][1]; worst = cell; }
+                }
+                if (pawns <= 8) break;
+                int bestT = 2;
+                double bs = -1;
+                for (int t = 2; t <= 5; t++) if (sc[worst][t] > bs) { bs = sc[worst][t]; bestT = t; }
+                type[worst] = bestT;
+            }
+        }
+        int[] board = new int[64];
+        for (int cell = 0; cell < 64; cell++) {
+            if (type[cell] == 0) continue;
+            board[probe.cellToSquare(cell)] = o.state[cell] * type[cell];
+        }
+        StringBuilder fen = new StringBuilder();
+        for (int rank = 7; rank >= 0; rank--) {
+            int empty = 0;
+            for (int file = 0; file < 8; file++) {
+                int v = board[rank * 8 + file];
+                if (v == 0) { empty++; continue; }
+                if (empty > 0) { fen.append(empty); empty = 0; }
+                char ch = "pnbrqk".charAt(Math.abs(v) - 1);
+                fen.append(v > 0 ? Character.toUpperCase(ch) : ch);
+            }
+            if (empty > 0) fen.append(empty);
+            if (rank > 0) fen.append('/');
+        }
+        StringBuilder castle = new StringBuilder();
+        if (board[4] == Position.K && board[7] == Position.R) castle.append('K');
+        if (board[4] == Position.K && board[0] == Position.R) castle.append('Q');
+        if (board[60] == -Position.K && board[63] == -Position.R) castle.append('k');
+        if (board[60] == -Position.K && board[56] == -Position.R) castle.append('q');
+        if (castle.length() == 0) castle.append('-');
+        String base = fen + (whiteBottom ? " w " : " b ") + castle + " - 0 1";
+        Position pos;
+        try {
+            pos = Position.fromFen(base);
+        } catch (RuntimeException e) {
+            return LOST;
+        }
+        if (pos.inCheckOf(-pos.side)) {                 // lawan tidak boleh sedang diskak: coba sisi lain
+            pos.side = -pos.side;
+            if (pos.inCheckOf(-pos.side)) return LOST;
+        }
+        if (pos.legal().length == 0) return LOST;
+        game = new Game(pos.toFen());
+        flipped = !whiteBottom;
+        sideUncertain = true;
+        learnFrom(o, game.current());
+        return SYNCED;
+    }
+}

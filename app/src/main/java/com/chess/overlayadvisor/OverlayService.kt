@@ -153,6 +153,12 @@ class OverlayService : Service() {
         sizeRow.addView(makeButton("+") { resizeGuide(resizeStep) })
         sizeRow.addView(makeButton("-") { resizeGuide(-resizeStep) })
         sizeRow.addView(makeButton("PAPAN") { togglePractice() })
+        sizeRow.addView(makeButton("AUTO") {
+            guideView.visibility = View.GONE
+            val i = Intent(this, ProjectionActivity::class.java)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        })
         sizeRow.addView(makeButton("X") { stopSelf() })
 
         moveRow.addView(makeButton("←") { moveGuide(-moveStep, 0f) })
@@ -331,6 +337,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         hidePractice()
+        try { stopService(Intent(this, AutoService::class.java)) } catch (_: Exception) { }
         panel?.let {
             try {
                 windowManager.removeView(it)

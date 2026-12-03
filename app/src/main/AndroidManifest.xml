@@ -4,10 +4,12 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:label="Chess Overlay"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar">
 
@@ -21,6 +23,23 @@
             </intent-filter>
 
         </activity>
+
+        <activity
+            android:name=".ProjectionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <service
+            android:name=".AutoService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|specialUse">
+
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Screen capture chess assistant" />
+
+        </service>
 
         <service
             android:name=".OverlayService"
