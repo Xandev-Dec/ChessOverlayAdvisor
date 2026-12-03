@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">Hanya mengamati aplikasi mana yang sedang terbuka, supaya panah langkah disembunyikan saat kamu keluar dari aplikasi catur. Tidak membaca isi layar, tidak menyentuh, tidak mengendalikan aplikasi apa pun.</string>
+</resources>

@@ -362,7 +362,30 @@ class AutoService : Service() {
 
     private var arrowSq = intArrayOf(-1, -1)
 
+    private var hiddenByApp = false
+
+    /** True bila pengguna sedang di aplikasi lain (diketahui dari Accessibility Service bila aktif). */
+    private fun otherAppInFront(): Boolean {
+        if (!SharedState.accessibilityOn) return false
+        val src = SharedState.sourcePkg ?: return false
+        val fg = SharedState.foregroundPkg ?: return false
+        return fg != src
+    }
+
     private fun scan(raw: Pix) {
+        if (otherAppInFront()) {
+            if (!hiddenByApp) {
+                hiddenByApp = true
+                arrowSq = intArrayOf(-1, -1)
+                showArrow(null)
+                status("● Dijeda: aplikasi catur tidak di depan")
+            }
+            return
+        }
+        if (hiddenByApp) {
+            hiddenByApp = false
+            analyzedFen = ""
+        }
         var g = grid
         gridFrames++
         g = if (g != null && gridFrames % 40 != 0) BoardScanner.recheck(raw, g) else BoardScanner.find(raw)
@@ -370,6 +393,7 @@ class AutoService : Service() {
             if (grid != null) {
                 grid = null
                 tracker.reset()
+                SharedState.sourceFen = null
                 arrowSq = intArrayOf(-1, -1)
                 showArrow(null)
                 status("● Mencari papan catur…")
@@ -382,6 +406,12 @@ class AutoService : Service() {
         val obs = BoardScanner.read(px, g, null)
         tracker.update(obs)
         val game = tracker.game
+        if (game != null) {
+            SharedState.sourceFen = game.current().toFen()
+            SharedState.sourceFlipped = tracker.flipped
+            SharedState.sourceStamp = System.currentTimeMillis()
+            if (SharedState.sourcePkg == null) SharedState.sourcePkg = SharedState.foregroundPkg
+        }
         if (game == null) {
             status("● Papan ditemukan. Menunggu posisi awal / langkah…")
             return
@@ -460,6 +490,8 @@ class AutoService : Service() {
 
     override fun onDestroy() {
         gen++
+        SharedState.sourceFen = null
+        SharedState.sourcePkg = null
         try { uci?.stop() } catch (e: Exception) { }
         try { reader?.setOnImageAvailableListener(null, null) } catch (e: Exception) { }
         try { virtualDisplay?.release() } catch (e: Exception) { }

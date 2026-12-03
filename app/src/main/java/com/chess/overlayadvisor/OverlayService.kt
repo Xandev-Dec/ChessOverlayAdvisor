@@ -168,7 +168,18 @@ class OverlayService : Service() {
 
         root.addView(header)
         root.addView(sizeRow)
+        val extraRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        extraRow.addView(makeButton("AKSESIBILITAS") {
+            val i = Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+            Toast.makeText(this, "Aktifkan 'Pengamat aplikasi catur' secara manual", Toast.LENGTH_LONG).show()
+        })
         root.addView(moveRow)
+        root.addView(extraRow)
         panel = root
 
         val panelParams = WindowManager.LayoutParams(
@@ -248,26 +259,88 @@ class OverlayService : Service() {
         val board = PracticeBoardView(this).apply {
             onPositionChanged = { status.text = it }
         }
+        var follow = true
+        val syncNote = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.rgb(150, 220, 160))
+            gravity = Gravity.CENTER
+            text = "Sinkron: menunggu AUTO"
+        }
+        board.onUserMove = {
+            follow = false   // pengguna menjelajah sendiri: berhenti mengikuti layar
+        }
+        fun syncCheck() {
+            val src = SharedState.sourceFen
+            if (src == null) {
+                syncNote.setTextColor(Color.LTGRAY)
+                syncNote.text = "Sinkron: belum ada papan dari layar (jalankan AUTO)"
+                return
+            }
+            if (follow) {
+                val sp = try { com.catur.overlay.chess.Position.fromFen(src) } catch (e: Exception) { null }
+                if (sp != null && (board.diffCount(sp) != 0 || board.pos.side != sp.side)) {
+                    board.flipped = SharedState.sourceFlipped
+                    board.setPosition(src)
+                }
+                syncNote.setTextColor(Color.rgb(150, 220, 160))
+                syncNote.text = "✓ Mengikuti papan di layar"
+            } else {
+                val sp = try { com.catur.overlay.chess.Position.fromFen(src) } catch (e: Exception) { null }
+                val d = if (sp == null) -1 else board.diffCount(sp)
+                if (d == 0) {
+                    syncNote.setTextColor(Color.rgb(150, 220, 160))
+                    syncNote.text = "✓ Sama dengan papan di layar"
+                } else {
+                    syncNote.setTextColor(Color.rgb(255, 190, 90))
+                    syncNote.text = "⚠ Beda $d kotak dari layar (tekan SAMAKAN)"
+                }
+            }
+        }
+        val syncLoop = object : Runnable {
+            override fun run() {
+                if (practice == null) return
+                syncCheck()
+                practice?.postDelayed(this, 600)
+            }
+        }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
+        val actions2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        actions.addView(makeButton("UNDO") { board.undo() }, LinearLayout.LayoutParams(0, dp(42), 1f))
         actions.addView(makeButton("RESET") {
+            follow = false
             board.resetBoard()
-            status.text = "Posisi awal diatur ulang"
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        actions.addView(makeButton("TUTUP") { hidePractice() },
-            LinearLayout.LayoutParams(0, dp(42), 1f))
+        actions.addView(makeButton("SAMAKAN") {
+            follow = true
+            syncCheck()
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        var analysisBtn: Button? = null
+        analysisBtn = makeButton("ANALISIS: MATI") {
+            board.analysisOn = !board.analysisOn
+            if (board.analysisOn) EngineHub.ensureStarted(this)
+            analysisBtn?.text = if (board.analysisOn) "ANALISIS: ON" else "ANALISIS: MATI"
+        }
+        actions2.addView(analysisBtn, LinearLayout.LayoutParams(0, dp(42), 2f))
+        actions2.addView(makeButton("TUTUP") { hidePractice() }, LinearLayout.LayoutParams(0, dp(42), 1f))
 
         box.addView(title)
         box.addView(board, LinearLayout.LayoutParams(dp(280), dp(280)))
         box.addView(status)
+        box.addView(syncNote)
         box.addView(actions)
+        box.addView(actions2)
         windowManager.addView(box, params)
         practice = box
         practiceParams = params
         practiceBoard = board
         practiceStatus = status
+        box.postDelayed(syncLoop, 600)
     }
 
     private fun hidePractice() {
@@ -337,6 +410,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         hidePractice()
+        EngineHub.close()
         try { stopService(Intent(this, AutoService::class.java)) } catch (_: Exception) { }
         panel?.let {
             try {
