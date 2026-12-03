@@ -400,10 +400,11 @@ class OverlayService : Service() {
             analysisBtn?.text = if (board.analysisOn) "ANALISIS: ON" else "ANALISIS: MATI"
         }
         actions2.addView(analysisBtn, LinearLayout.LayoutParams(0, dp(42), 2f))
-        val sideBtn = makeButton("SISI: AUTO") {
+        var sideBtn: Button? = null
+        sideBtn = makeButton("SISI: AUTO") {
             orientationMode = (orientationMode + 1) % 3
             applyBoardOrientation(SharedState.sourceFlipped)
-            sideBtn.text = when (orientationMode) {
+            sideBtn?.text = when (orientationMode) {
                 1 -> "SISI: PUTIH"
                 2 -> "SISI: HITAM"
                 else -> "SISI: AUTO"
