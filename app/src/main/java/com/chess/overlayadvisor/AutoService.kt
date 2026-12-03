@@ -329,7 +329,6 @@ class AutoService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, rd.surface, null, null
         )
         h.postDelayed(heartbeat, 500)
-        setupGlyphs()
     }
 
     private val heartbeat = object : Runnable {
@@ -375,6 +374,28 @@ class AutoService : Service() {
     }
 
     private var arrowSq = intArrayOf(-1, -1)
+
+    private var themeKey = ""
+
+    private fun themeFile(key: String) = File(filesDir, "tema_$key.txt")
+
+    /** Bentuk bidak yang sudah dipelajari disimpan per tema papan, supaya partai di tengah makin akurat. */
+    private fun loadTheme(o: BoardScanner.Observation) {
+        fun q(c: Int) = ((c shr 16 and 255) / 40).toString() + "-" + ((c shr 8 and 255) / 40) + "-" + ((c and 255) / 40)
+        val key = q(o.bgLight) + "_" + q(o.bgDark)
+        if (key == themeKey) return
+        themeKey = key
+        tracker.classifier.clearLearned()
+        try {
+            val f = themeFile(key)
+            if (f.exists()) tracker.classifier.deserialize(f.readText())
+        } catch (e: Exception) { }
+    }
+
+    private fun saveTheme() {
+        if (themeKey.isEmpty()) return
+        try { themeFile(themeKey).writeText(tracker.classifier.serialize()) } catch (e: Exception) { }
+    }
 
     private var hiddenByApp = false
 
@@ -430,13 +451,16 @@ class AutoService : Service() {
             status("● Mencari papan catur…")
             return
         }
+        loadTheme(obs)
         val result = tracker.update(obs)
+        if (result == Tracker.STARTED) saveTheme()
         val af = SharedState.applyFen
         if (af != null) {
             SharedState.applyFen = null
             if (tracker.adopt(af, SharedState.applyFlipped)) {
                 analyzedFen = ""
                 SharedState.guessFen = null
+                saveTheme()
                 status("✓ Posisi diterapkan, mengikuti partai…")
             } else {
                 SharedState.guessId++

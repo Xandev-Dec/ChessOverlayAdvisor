@@ -247,7 +247,7 @@ class OverlayService : Service() {
             }
         }
         val title = TextView(this).apply {
-            text = "♟ Papan latihan (geser di sini)"
+            text = "♟ Papan ↔ geser"
             textSize = 13f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -255,7 +255,7 @@ class OverlayService : Service() {
             setPadding(dp(4), dp(4), dp(4), dp(8))
         }
         val params = WindowManager.LayoutParams(
-            dp(312),
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -307,6 +307,14 @@ class OverlayService : Service() {
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
+        val palette = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        listOf("♟", "♞", "♝", "♜", "♛", "♚").forEachIndexed { i, sym ->
+            palette.addView(makeButton(sym) { board.setEditType(i + 1) }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        }
         fun syncCheck() {
             val gf = SharedState.guessFen
             if (gf != null) {
@@ -317,13 +325,15 @@ class OverlayService : Service() {
                     board.setPosition(gf)
                     board.editMode = true
                     actions3.visibility = View.VISIBLE
+                    palette.visibility = View.VISIBLE
                 }
                 syncNote.setTextColor(Color.rgb(255, 190, 90))
-                syncNote.text = "✎ Ketuk bidak untuk ganti jenis, atur GILIRAN, lalu TERAPKAN"
+                syncNote.text = "✎ Ketuk bidak, pilih jenisnya (♟♞♝♜♛♚), atur GILIRAN, lalu TERAPKAN"
                 return
             } else if (board.editMode) {
                 board.editMode = false
                 actions3.visibility = View.GONE
+                palette.visibility = View.GONE
             }
             val src = SharedState.sourceFen
             if (src == null) {
@@ -384,10 +394,6 @@ class OverlayService : Service() {
         actions2.addView(analysisBtn, LinearLayout.LayoutParams(0, dp(42), 2f))
         actions2.addView(makeButton("TUTUP") { hidePractice() }, LinearLayout.LayoutParams(0, dp(42), 1f))
 
-        box.addView(title)
-        box.addView(board, LinearLayout.LayoutParams(dp(280), dp(280)))
-        box.addView(status)
-        box.addView(syncNote)
         actions3.addView(makeButton("GILIRAN") { board.toggleSide() }, LinearLayout.LayoutParams(0, dp(42), 1f))
         actions3.addView(makeButton("TERAPKAN") {
             SharedState.applyFen = board.pos.toFen()
@@ -395,12 +401,49 @@ class OverlayService : Service() {
             SharedState.guessFen = null
             board.editMode = false
             actions3.visibility = View.GONE
+            palette.visibility = View.GONE
             follow = true
             status.text = "Posisi diterapkan"
         }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        box.addView(actions3)
-        box.addView(actions)
-        box.addView(actions2)
+
+        // --- ukuran dan tata letak: bisa diperkecil, diperbesar, dan horizontal ---
+        var boardDp = 260
+        var horizontal = resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
+        val body = LinearLayout(this)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        controls.addView(status)
+        controls.addView(syncNote)
+        controls.addView(actions3)
+        controls.addView(palette)
+        controls.addView(actions)
+        controls.addView(actions2)
+        body.addView(board)
+        body.addView(controls)
+        fun applyLayout() {
+            val bp = dp(boardDp)
+            body.orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            board.layoutParams = LinearLayout.LayoutParams(bp, bp)
+            controls.layoutParams = LinearLayout.LayoutParams(
+                if (horizontal) dp(220) else bp, LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            try { windowManager.updateViewLayout(box, params) } catch (_: Exception) { }
+        }
+        fun small(label: String, action: () -> Unit) = makeButton(label, action)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
+        header.addView(small("−") { boardDp = Math.max(140, boardDp - 30); applyLayout() }, LinearLayout.LayoutParams(dp(38), dp(34)))
+        header.addView(small("+") { boardDp = Math.min(340, boardDp + 30); applyLayout() }, LinearLayout.LayoutParams(dp(38), dp(34)))
+        header.addView(small("⇄") { horizontal = !horizontal; applyLayout() }, LinearLayout.LayoutParams(dp(38), dp(34)))
+        header.addView(small("▁") {
+            body.visibility = if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            try { windowManager.updateViewLayout(box, params) } catch (_: Exception) { }
+        }, LinearLayout.LayoutParams(dp(38), dp(34)))
+        box.addView(header)
+        box.addView(body)
+        applyLayout()
         windowManager.addView(box, params)
         practice = box
         practiceParams = params

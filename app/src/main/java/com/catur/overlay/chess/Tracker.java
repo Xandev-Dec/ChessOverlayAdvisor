@@ -265,6 +265,41 @@ public final class Tracker {
         }
     }
 
+    /** Ciri siluet: {tinggi, luas, lebar atas/lebar maks, asimetri kiri-kanan, lebar maks}. */
+    public static double[] shapeFeatures(boolean[] mask, int base) {
+        int n = BoardScanner.MASK;
+        int top = -1, bot = -1, minC = n, maxC = -1, area = 0;
+        double sx = 0;
+        int[] w = new int[n];
+        for (int r = 0; r < n; r++) {
+            int mn = n, mx = -1;
+            for (int c = 0; c < n; c++) {
+                if (mask[base + r * n + c]) {
+                    w[r]++; area++; sx += c;
+                    if (c < mn) mn = c;
+                    if (c > mx) mx = c;
+                }
+            }
+            if (w[r] > 0) {
+                if (top < 0) top = r;
+                bot = r;
+                minC = Math.min(minC, mn);
+                maxC = Math.max(maxC, mx);
+            }
+        }
+        if (top < 0 || area == 0) return new double[] {0, 0, 0, 0, 0};
+        int h = bot - top + 1;
+        int maxW = 0;
+        for (int r = 0; r < n; r++) maxW = Math.max(maxW, w[r]);
+        int tr = Math.max(1, h / 4);
+        double tw = 0;
+        for (int r = top; r < top + tr; r++) tw += w[r];
+        tw /= tr;
+        double span = maxC - minC + 1;
+        double asym = Math.abs(sx / area - (minC + maxC) / 2.0) / span;
+        return new double[] {h, area, tw / Math.max(1, maxW), asym, maxW};
+    }
+
     /** Tebakan jenis bidak dari bentuk saja (tanpa templat): hanya titik awal untuk dikoreksi pengguna. */
     private void guessByShape(BoardScanner.Observation o, Tracker probe, int[] type) {
         int len = BoardScanner.MASK * BoardScanner.MASK;
@@ -294,6 +329,7 @@ public final class Tracker {
                 boolean homeRank = (color > 0 && rank == 0) || (color < 0 && rank == 7);
                 if (cell == king) type[cell] = 6;
                 else if (homeRank) type[cell] = "PNBRQK".indexOf(backRank.charAt(file)) + 1 == 6 ? 5 : "PNBRQK".indexOf(backRank.charAt(file)) + 1;
+                else if (rank == 0 || rank == 7) type[cell] = 3;
                 else if (area[cell] <= median * 1.2) type[cell] = 1;
                 else type[cell] = 3;
             }
@@ -320,58 +356,46 @@ public final class Tracker {
 
         int len = BoardScanner.MASK * BoardScanner.MASK;
         int[] type = new int[64];
-        double[][] sc = new double[64][];
-        boolean ready = classifier.ready();
-        if (ready) {
+        guessByShape(o, probe, type);
+        if (classifier.learnedCount() >= 6) {
+            // bentuk yang pernah dipelajari (dari aplikasi/tema yang sama) menimpa tebakan kasar bila cukup mirip
+            double[] kingScore = new double[64];
             for (int cell = 0; cell < 64; cell++) {
                 int s = o.state[cell];
                 if (s == 0 || s == 2) continue;
                 boolean[] m = new boolean[len];
                 System.arraycopy(o.mask, cell * len, m, 0, len);
-                sc[cell] = classifier.scores(m, s);
-            }
-            // raja: tepat satu per warna
-            for (int color = -1; color <= 1; color += 2) {
-                int kingCell = -1;
-                double kb = -1;
-                for (int cell = 0; cell < 64; cell++) {
-                    if (sc[cell] == null || o.state[cell] != color) continue;
-                    if (sc[cell][6] > kb) { kb = sc[cell][6]; kingCell = cell; }
-                }
-                if (kingCell < 0) return LOST;
-                type[kingCell] = 6;
-            }
-            for (int cell = 0; cell < 64; cell++) {
-                if (sc[cell] == null || type[cell] != 0) continue;
-                int sq = probe.cellToSquare(cell);
-                int rank = sq >> 3;
+                double[] sc = classifier.scores(m, s);
+                int rank = probe.cellToSquare(cell) >> 3;
                 int bestT = 0;
-                double bs = -1;
-                for (int t = 1; t <= 5; t++) {
+                double bs = 0;
+                for (int t = 1; t <= 6; t++) {
                     if (t == 1 && (rank == 0 || rank == 7)) continue;
-                    if (sc[cell][t] > bs) { bs = sc[cell][t]; bestT = t; }
+                    if (sc[t] > bs) { bs = sc[t]; bestT = t; }
                 }
-                type[cell] = bestT;
+                kingScore[cell] = sc[6];
+                if (bestT != 0 && bs >= 0.72) type[cell] = bestT;
             }
-            // paling banyak 8 bidak per warna
             for (int color = -1; color <= 1; color += 2) {
-                while (true) {
-                    int pawns = 0, worst = -1;
-                    double wv = 1e9;
+                int kings = 0, best = -1;
+                for (int cell = 0; cell < 64; cell++) {
+                    if (o.state[cell] != color || type[cell] != 6) continue;
+                    kings++;
+                    if (best < 0 || kingScore[cell] > kingScore[best]) best = cell;
+                }
+                if (kings > 1) {
                     for (int cell = 0; cell < 64; cell++) {
-                        if (sc[cell] == null || o.state[cell] != color || type[cell] != 1) continue;
-                        pawns++;
-                        if (sc[cell][1] < wv) { wv = sc[cell][1]; worst = cell; }
+                        if (o.state[cell] == color && type[cell] == 6 && cell != best) type[cell] = 3;
                     }
-                    if (pawns <= 8) break;
-                    int bestT = 2;
-                    double bs = -1;
-                    for (int t = 2; t <= 5; t++) if (sc[worst][t] > bs) { bs = sc[worst][t]; bestT = t; }
-                    type[worst] = bestT;
+                } else if (kings == 0) {
+                    int pick = -1;
+                    for (int cell = 0; cell < 64; cell++) {
+                        if (o.state[cell] != color || type[cell] == 0) continue;
+                        if (pick < 0 || kingScore[cell] > kingScore[pick]) pick = cell;
+                    }
+                    if (pick >= 0) type[pick] = 6;
                 }
             }
-        } else {
-            guessByShape(o, probe, type);
         }
         int[] board = new int[64];
         for (int cell = 0; cell < 64; cell++) {

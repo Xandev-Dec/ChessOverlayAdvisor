@@ -9,7 +9,7 @@ import java.util.Arrays;
 public final class BoardScanner {
     private BoardScanner() {}
 
-    public static final int MASK = 16;                  // resolusi siluet per kotak
+    public static final int MASK = 32;                  // resolusi siluet per kotak
     public static final double MIN_SCORE = 6.0;         // skor minimal pola papan catur
     static final int T_DIFF = 36;                       // selisih warna (jumlah |R|+|G|+|B|) dari latar kotak
 
@@ -34,6 +34,8 @@ public final class BoardScanner {
         public final int[] lum = new int[64];
         /** false bila 64 kotak tidak berpola dua warna papan catur (mis. layar beranda, foto). */
         public boolean plausible = true;
+        /** Warna kotak terang dan gelap (median), untuk mengenali tema papan. */
+        public int bgLight, bgDark;
     }
 
     private static final class ArrayPix implements Pix {
@@ -313,6 +315,11 @@ public final class BoardScanner {
                 }
                 if (n < 20) { enough = false; break; }
                 med[par] = (median(cr, n) << 16) | (median(cg, n) << 8) | median(cb, n);
+            }
+            if (enough) {
+                boolean a = lum(med[0]) >= lum(med[1]);
+                o.bgLight = a ? med[0] : med[1];
+                o.bgDark = a ? med[1] : med[0];
             }
             if (!enough) {
                 o.plausible = false;

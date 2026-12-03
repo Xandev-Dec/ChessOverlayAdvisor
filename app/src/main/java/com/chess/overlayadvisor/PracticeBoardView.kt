@@ -37,7 +37,8 @@ class PracticeBoardView(context: Context) : View(context) {
         set(v) { field = v; invalidate() }
     /** Mode koreksi: ketuk bidak untuk mengganti jenisnya (warna tetap). */
     var editMode = false
-        set(v) { field = v; selected = -1; targets = IntArray(0); invalidate() }
+        set(v) { field = v; selected = -1; editSel = -1; targets = IntArray(0); invalidate() }
+    private var editSel = -1
     var onPositionChanged: ((String) -> Unit)? = null
     /** Dipanggil saat pengguna sendiri menggerakkan bidak (bukan dari sinkronisasi). */
     var onUserMove: (() -> Unit)? = null
@@ -93,6 +94,10 @@ class PracticeBoardView(context: Context) : View(context) {
             canvas.drawRect(l, t, l + cell, t + cell, sq)
             if (lastMove >= 0 && (s == Move.from(lastMove) || s == Move.to(lastMove))) {
                 sq.color = Color.argb(90, 255, 235, 59)
+                canvas.drawRect(l, t, l + cell, t + cell, sq)
+            }
+            if (editMode && s == editSel) {
+                sq.color = Color.argb(170, 255, 120, 0)
                 canvas.drawRect(l, t, l + cell, t + cell, sq)
             }
             if (s == selected) {
@@ -206,7 +211,10 @@ class PracticeBoardView(context: Context) : View(context) {
                 val es = squareAt(ec, er)
                 val ev = pos.b[es]
                 if (ev != 0) {
-                    pos.b[es] = (if (ev > 0) 1 else -1) * ((Math.abs(ev) % 6) + 1)
+                    if (es == editSel) {
+                        pos.b[es] = (if (ev > 0) 1 else -1) * ((Math.abs(ev) % 6) + 1)   // ketuk lagi: ganti jenis
+                    }
+                    editSel = es
                     invalidate()
                 }
             }
@@ -296,6 +304,15 @@ class PracticeBoardView(context: Context) : View(context) {
         hint = -1
         report()
         if (analysisOn) analyze()
+        invalidate()
+    }
+
+    /** Mode koreksi: ubah jenis bidak yang sedang dipilih (1=pion .. 6=raja), warna tetap. */
+    fun setEditType(t: Int) {
+        if (!editMode || editSel < 0) return
+        val v = pos.b[editSel]
+        if (v == 0) return
+        pos.b[editSel] = (if (v > 0) 1 else -1) * t
         invalidate()
     }
 
